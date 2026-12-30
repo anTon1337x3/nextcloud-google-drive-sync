@@ -1,20 +1,22 @@
-import type { ReactNode } from "react";
 import { redirectUri } from "@/lib/google";
 import { Copy } from "./client";
+import { getTr } from "@/lib/lang";
+import { Rich } from "./rich";
 
 const CONSOLE = "https://console.cloud.google.com";
-const Ext = ({ to, children }: { to: string; children: ReactNode }) => <a href={CONSOLE + to} target="_blank" rel="noreferrer">{children}</a>;
+const Step = ({ text, to }: { text: string; to: string }) => <p><Rich text={text} tags={{ a: (x) => <a href={CONSOLE + to} target="_blank" rel="noreferrer">{x}</a> }} /></p>;
 
 /** How to get a client ID and secret. Worded neutrally: administrators and customers both read it. */
-export function GoogleGuide() {
+export async function GoogleGuide() {
+  const tr = await getTr();
   return (
     <ol className="guide">
-      <li><b>Projekt anlegen</b><p>In der <Ext to="/projectcreate">Google Cloud Console</Ext> ein neues Projekt anlegen, zum Beispiel „Nextcloud“. Bitte kein vorhandenes Projekt nehmen, denn die Freigabe gilt immer für das ganze Projekt.</p></li>
-      <li><b>Google Drive API aktivieren</b><p>Die <Ext to="/apis/library/drive.googleapis.com">Google Drive API</Ext> öffnen, oben das neue Projekt auswählen und auf „Aktivieren“ klicken.</p></li>
-      <li><b>App registrieren</b><p>In der <Ext to="/auth/overview">Google Auth Platform</Ext> die Einrichtung starten. App-Name und eine Support-E-Mail eintragen, als Zielgruppe „Extern“ wählen.</p></li>
-      <li><b>App veröffentlichen</b><p>Unter <Ext to="/auth/audience">Zielgruppe</Ext> auf „App veröffentlichen“ klicken. Eine Prüfung durch Google ist dafür nicht nötig. Falls es nicht geht: dort das eigene Google-Konto als Testnutzer eintragen. Dann läuft die Freigabe aber alle 7 Tage ab.</p></li>
-      <li><b>Client erstellen</b><p>Unter <Ext to="/auth/clients">Clients</Ext> einen Client vom Typ „Webanwendung“ erstellen. Bei „Autorisierte Weiterleitungs-URIs“ genau diese Adresse eintragen, die JavaScript-Quellen leer lassen:</p>
-        <dl className="copies"><Copy label="Weiterleitungs-URI" value={redirectUri()} /></dl></li>
-      <li><b>Client-ID und Secret kopieren</b><p>Google zeigt das Secret nur dieses eine Mal. Beide Werte direkt hier eintragen und speichern. Es kann ein paar Minuten dauern, bis Google den neuen Client annimmt.</p></li>
+      <li><b>{tr("Create a project")}</b><Step to="/projectcreate" text={tr("Create a new project in the <a>Google Cloud Console</a>, for example “Nextcloud”. Please do not use an existing project, because the consent always covers the whole project.")} /></li>
+      <li><b>{tr("Enable the Google Drive API")}</b><Step to="/apis/library/drive.googleapis.com" text={tr("Open the <a>Google Drive API</a>, select the new project at the top and click “Enable”.")} /></li>
+      <li><b>{tr("Register the app")}</b><Step to="/auth/overview" text={tr("Start the setup in the <a>Google Auth Platform</a>. Enter an app name and a support email, and choose “External” as the audience.")} /></li>
+      <li><b>{tr("Publish the app")}</b><Step to="/auth/audience" text={tr("Click “Publish app” under <a>Audience</a>. This does not need a review by Google. If it is not possible, add your own Google account as a test user there. The consent then expires every 7 days, though.")} /></li>
+      <li><b>{tr("Create a client")}</b><Step to="/auth/clients" text={tr("Create a client of type “Web application” under <a>Clients</a>. Enter exactly this address under “Authorized redirect URIs” and leave the JavaScript origins empty:")} />
+        <dl className="copies"><Copy label={tr("Redirect URI")} value={redirectUri()} /></dl></li>
+      <li><b>{tr("Copy client ID and secret")}</b><p>{tr("Google shows the secret only this once. Enter both values here right away and save. It can take a few minutes until Google accepts the new client.")}</p></li>
     </ol>);
 }

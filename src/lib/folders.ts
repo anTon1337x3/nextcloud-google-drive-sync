@@ -5,14 +5,15 @@ import { db } from "./db.ts";
 import { checkNextcloud, normalizeUrl, unmount, type Admin } from "./nextcloud.ts";
 import { adoptUser, cancelTransfer, getTransfer, loginOf, own, patchTransfer, type Transfer } from "./transfers.ts";
 import { beginLogin, finishLogin, list, LoginRejected, revoke, whoami, type Account, type Login } from "./webdav.ts";
+import { AppError, pack, say, unpack, type Say } from "./i18n.ts";
 
 /** A short-lived Nextcloud login that is only used to look at the user's folders. */
 type Lookup = { connection_id: string; login_token: string | null; credentials: string | null; message: string; updated_at: number };
 /** The same for a connection that is still being created. */
 type Draft = Account & { id: string; login_token: string | null; credentials: string | null; message: string; updated_at: number };
-export type Folders = { state: "login"; message: string } | { state: "folders"; user: string; path: string; folders: string[]; missing?: boolean };
+export type Folders = { state: "login"; message: Say } | { state: "folders"; user: string; path: string; folders: string[]; missing?: boolean };
 
-const UNKNOWN = "Nextcloud verrät nicht, wer sich angemeldet hat. Bitte noch einmal versuchen.";
+const UNKNOWN = say("Nextcloud does not reveal who logged in. Please try again.");
 const LOGIN_MS = 20 * 60_000, KEEP_MS = 60 * 60_000;
 const get = (id: string) => db().prepare("SELECT * FROM lookups WHERE connection_id = ?").get(id) as unknown as Lookup | undefined;
 const drop = (id: string) => db().prepare("DELETE FROM lookups WHERE connection_id = ?").run(id);
@@ -22,8 +23,8 @@ const stored = (l: { credentials: string | null } | undefined): Login | null => 
 
 export function cleanFolder(input: string) {
   const parts = input.split("/").map((p) => p.trim()).filter(Boolean);
-  if (!parts.length) throw new Error("Bitte einen Ordner auswählen oder eintragen.");
-  if (parts.some((p) => p === "." || p === ".." || /[\\\x00-\x1f]/.test(p)) || parts.join("/").length > 500) throw new Error("Dieser Ordnername ist nicht möglich.");
+  if (!parts.length) throw new AppError("Please choose or enter a folder.");
+  if (parts.some((p) => p === "." || p === ".." || /[\\\x00-\x1f]/.test(p)) || parts.join("/").length > 500) throw new AppError("This folder name is not possible.");
   return `/${parts.join("/")}`;
 }
 
@@ -64,7 +65,7 @@ async function loginFor(c: Connection): Promise<Login | null> {
   if (!login) return stored(get(c.id));
   const id = await whoami(c, login), refused = id ? adoptUser(c, id) : UNKNOWN;
   const kept = db().prepare("UPDATE lookups SET login_token = NULL, credentials = ?, message = ?, updated_at = ? WHERE connection_id = ? AND login_token = ?")
-    .run(refused ? null : encrypt(JSON.stringify(login)), refused, Date.now(), c.id, token).changes;
+    .run(refused ? null : encrypt(JSON.stringify(login)), refused ? pack(refused) : "", Date.now(), c.id, token).changes;
   if (!refused && kept) return login;
   await revoke(c, login);
   return null;
@@ -73,19 +74,19 @@ async function loginFor(c: Connection): Promise<Login | null> {
 export async function browse(c: Connection, path: string): Promise<Folders> {
   const login = await loginFor(c);
   c = getConnection(c.id) ?? c; // The login may have brought another account
-  if (!login) return { state: "login", message: get(c.id)?.message ?? "" };
+  if (!login) return { state: "login", message: unpack(get(c.id)?.message ?? "") };
   try { return await listFolders(c, login, path, mountedFolders(c).map((f) => f.path.slice(1))); }
   catch (e) {
     if (!(e instanceof LoginRejected)) throw e;
     drop(c.id);
-    return { state: "login", message: e.message };
+    return { state: "login", message: e.say };
   }
 }
 async function listFolders(c: Account, login: Login, path: string, mounted: string[]): Promise<Folders> {
   const clean = path.split("/").some(Boolean) ? cleanFolder(path).slice(1) : "";
   const entries = await list(c, login, clean);
   // Shared and external folders do not belong to the user, encrypted ones cannot be read
-  const folders = (entries ?? []).filter((e) => e.dir && (!e.foreign || mounted.includes(e.path)) && !e.encrypted).map((e) => e.path).sort((a, b) => a.localeCompare(b, "de", { numeric: true }));
+  const folders = (entries ?? []).filter((e) => e.dir && (!e.foreign || mounted.includes(e.path)) && !e.encrypted).map((e) => e.path).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   return { state: "folders", user: c.nextcloud_user, path: clean, folders, ...(entries ? {} : { missing: true }) };
 }
 
@@ -96,7 +97,7 @@ async function draftLogin(d: Draft): Promise<Login | null> {
   if (!login) return stored(getDraft(d.id)); // As above, a second request may have been faster
   const user = await whoami(d, login);
   const kept = db().prepare("UPDATE drafts SET login_token = NULL, credentials = ?, nextcloud_user = ?, message = ?, updated_at = ? WHERE id = ? AND login_token = ?")
-    .run(user ? encrypt(JSON.stringify(login)) : null, user, user ? "" : UNKNOWN, Date.now(), d.id, d.login_token).changes;
+    .run(user ? encrypt(JSON.stringify(login)) : null, user, user ? "" : pack(UNKNOWN), Date.now(), d.id, d.login_token).changes;
   if (user && kept) return login;
   await revoke(d, login);
   return null;
@@ -115,12 +116,12 @@ export async function browseDraft(id: string, address: string, path: string): Pr
   }
   const login = await draftLogin(d);
   d = getDraft(id) ?? d;
-  if (!login) return { draft: id, state: "login", message: d.message };
+  if (!login) return { draft: id, state: "login", message: unpack(d.message) };
   try { return { draft: id, ...await listFolders(d, login, path, []) }; }
   catch (e) {
     if (!(e instanceof LoginRejected)) throw e;
     db().prepare("UPDATE drafts SET credentials = NULL WHERE id = ?").run(id);
-    return { draft: id, state: "login", message: e.message };
+    return { draft: id, state: "login", message: e.say };
   }
 }
 export async function startDraftLogin(id: string) {
@@ -147,7 +148,7 @@ export async function adoptDraft(c: Connection, draft: string) {
   if (!d.credentials || d.nextcloud_url !== c.nextcloud_url || d.nextcloud_user !== c.nextcloud_user) return endDraft(d);
   db().prepare("INSERT OR REPLACE INTO lookups (connection_id, credentials, updated_at) VALUES (?, ?, ?)").run(c.id, d.credentials, Date.now());
   dropDraft(d.id);
-  await finish(c, getTransfer(c.id), "");
+  await finish(c, getTransfer(c.id));
 }
 
 const inside = (point: string, path: string) => point === "/" ? path : path === point || path.startsWith(`${point}/`) ? path.slice(point.length) || "/" : null;
@@ -159,25 +160,25 @@ export function reduceFolders(paths: string[]) {
 }
 
 function checkCount(paths: string[]) {
-  if (!paths.length) throw new Error("Bitte mindestens einen Ordner auswählen.");
-  if (paths.length > 50) throw new Error("Mehr als 50 Ordner gehen nicht. Wähle besser einen gemeinsamen Ordner darüber.");
+  if (!paths.length) throw new AppError("Please choose at least one folder.");
+  if (paths.length > 50) throw new AppError("More than 50 folders are not possible. Better choose a common folder above them.");
 }
 
 /** Nextcloud only mounts into a folder that exists, otherwise the mount is there but unusable. */
 async function checkParent(c: Account, mounted: string[], login: Login | null, path: string) {
   const parent = path.slice(1).split("/").slice(0, -1);
   if (!parent.length) return;
-  if (!login) throw new Error(`Für den Unterordner „${path.slice(1)}“ bitte zuerst „Vorhandene Ordner anzeigen“ benutzen, damit geprüft werden kann, ob es den Ordner darüber gibt.`);
+  if (!login) throw new AppError("For the subfolder “{folder}”, please use “Show existing folders” first, so the app can check that the folder above it exists.", { folder: path.slice(1) });
   const around = mounted.find((f) => f === "/" || path.startsWith(`${f}/`));
-  if (around) throw new Error(`„${path.slice(1)}“ liegt in einem eingebundenen Ordner. Bitte zuerst „${folderName(around)}“ abwählen und speichern, danach den Unterordner wählen.`);
+  if (around) throw new AppError("“{folder}” is inside a mounted folder. Please deselect “{parent}” first and save, then choose the subfolder.", { folder: path.slice(1), parent: folderName(around) });
   const top = (await list(c, login))?.find((e) => e.path === parent[0]);
-  if (!top?.dir || !await list(c, login, parent.join("/"))) throw new Error(`Den Ordner „${parent.join("/")}“ gibt es in Nextcloud nicht. Bitte zuerst dort anlegen.`);
-  if (top.foreign) throw new Error(`„${parent[0]}“ ist ein geteilter oder externer Ordner. Darin lässt sich nichts einbinden.`);
+  if (!top?.dir || !await list(c, login, parent.join("/"))) throw new AppError("The folder “{folder}” does not exist in Nextcloud. Please create it there first.", { folder: parent.join("/") });
+  if (top.foreign) throw new AppError("“{folder}” is a shared or external folder. Nothing can be mounted in it.", { folder: parent[0]! });
 }
 
 /** Which of these folders already hold files on the webspace. Unknown without a login. */
 async function filled(c: Connection, login: Login, paths: string[]) {
-  const names: string[] = [];
+  const names: Say[] = [];
   for (const p of paths) if (own((await list(c, login, p.slice(1))) ?? []).length) names.push(folderName(p));
   return names;
 }
@@ -187,22 +188,26 @@ export async function coveredFolders(c: Connection) {
   return login ? filled(c, login, pendingFolders(c).map((f) => f.path)).catch(() => []) : [];
 }
 
-const quoted = (names: string[]) => names.map((n) => `„${n}“`).join(", ");
+const quoted = (names: Say[]) => ({ list: names, quoted: true });
 
 /** Works at any time, except in the moment of the switch. Added folders are mounted in a second step. */
-export async function changeFolders(c: Connection, wanted: string[], admin: Admin, confirmed: boolean): Promise<{ done: string } | { confirm: string }> {
+export async function changeFolders(c: Connection, wanted: string[], admin: Admin, confirmed: boolean): Promise<{ done: Say } | { confirm: Say }> {
   const next = reduceFolders(wanted), t = getTransfer(c.id);
   checkCount(next);
-  if (t?.state === "switching") throw new Error("Gerade wird umgeschaltet. Sobald das fertig ist, lassen sich die Ordner ändern.");
+  if (t?.state === "switching") throw new AppError("The switch is in progress. The folders can be changed as soon as it is done.");
   const login = await loginFor(c).catch(() => null);
   c = getConnection(c.id) ?? c;
   const have = c.folders.map((f) => f.path), added = next.filter((p) => !have.includes(p)), removed = c.folders.filter((f) => !next.includes(f.path));
-  if (!added.length && !removed.length) return finish(c, t, "");
+  if (!added.length && !removed.length) return finish(c, t);
   const leaving = removed.filter((f) => f.mount_id);
-  if (c.root_folder && added.length && mountedFolders(c).length > leaving.length) throw new Error("Diese Einbindung stammt aus einer älteren Version. Bitte unter „Nextcloud“ einmal die Einbindung entfernen und neu einbinden, danach gehen mehrere Ordner.");
+  if (c.root_folder && added.length && mountedFolders(c).length > leaving.length) throw new AppError("This mount comes from an older version. Please remove it once under “Nextcloud” and mount again, then several folders are possible.");
   for (const p of added) await checkParent(c, mountedFolders(c).map((f) => f.path), login, p);
-  if (leaving.length && !confirmed) return { confirm: `${quoted(leaving.map((f) => folderName(f.path)))} ${leaving.length > 1 ? "werden" : "wird"} aus Nextcloud ausgebunden. Die Dateien bleiben bei Google liegen und erscheinen erst wieder nach erneutem Auswählen und Einbinden.` };
-  const hidden = login ? await filled(c, login, added).catch(() => { throw new Error("Einer der Ordner lässt sich in Nextcloud nicht öffnen."); }) : [];
+  if (leaving.length && !confirmed) {
+    const folders = quoted(leaving.map((f) => folderName(f.path)));
+    return { confirm: leaving.length > 1 ? say("{folders} will be unmounted from Nextcloud. The files stay at Google and only appear again after choosing and mounting them again.", { folders })
+      : say("{folders} will be unmounted from Nextcloud. The files stay at Google and only appear again after choosing and mounting it again.", { folders }) };
+  }
+  const hidden = login ? await filled(c, login, added).catch(() => { throw new AppError("One of the folders cannot be opened in Nextcloud."); }) : [];
 
   for (const f of leaving) { await unmount(c, admin, f.mount_id!); setMount(c.id, f.path, null); }
   const moving = t && ["waiting", "running", "error", "ready"].includes(t.state);
@@ -210,19 +215,19 @@ export async function changeFolders(c: Connection, wanted: string[], admin: Admi
   // Starts over with the new choice. The bridge removes copies that do not belong there.
   if (moving && !open.length) await cancelTransfer(c, t);
   else if (moving && t.state !== "waiting" && (added.length || removed.some((f) => !f.mount_id))
-    && !patchTransfer(c.id, { state: "running", message: "", snapshot: null, share_plan: null, files: 0, bytes: 0, done_files: 0, done_bytes: 0, largest: 0, shares: 0 }, t.state)) throw new Error("Der Stand hat sich gerade geändert. Bitte noch einmal versuchen.");
+    && !patchTransfer(c.id, { state: "running", message: "", snapshot: null, share_plan: null, files: 0, bytes: 0, done_files: 0, done_bytes: 0, largest: 0, shares: 0 }, t.state)) throw new AppError("The state has just changed. Please try again.");
   replaceFolders(c.id, next);
-  const hint = hidden.length && !moving ? ` In ${quoted(hidden)} liegen schon Dateien. Schalte vor dem Einbinden unter „Nextcloud“ die Übertragung ein, sonst sind sie danach verdeckt.`
-    : open.length && !moving ? " Neue Ordner jetzt noch unter „Nextcloud“ einbinden." : "";
+  const hint = hidden.length && !moving ? say("There are already files in {folders}. Turn on the transfer under “Nextcloud” before mounting, otherwise they are hidden afterwards.", { folders: quoted(hidden) })
+    : open.length && !moving ? say("Now mount the new folders under “Nextcloud”.") : "";
   return finish(c, moving && !open.length ? undefined : t, hint);
 }
 
-async function finish(c: Connection, t: Transfer | undefined, hint: string) {
+async function finish(c: Connection, t: Transfer | undefined, hint: Say = "") {
   const login = stored(get(c.id));
   // The transfer is waiting for the very same login, so nobody has to log in twice
   if (login && t?.state === "waiting" && patchTransfer(c.id, { state: "running", login_token: null, credentials: encrypt(JSON.stringify(login)), message: "" }, "waiting")) {
     drop(c.id);
-    return { done: `Gespeichert.${hint} Die Übertragung der vorhandenen Dateien beginnt jetzt.` };
+    return { done: [say("Saved."), hint, say("The transfer of the existing files starts now.")] };
   }
-  return { done: `Gespeichert.${hint}` };
+  return { done: [say("Saved."), hint] };
 }

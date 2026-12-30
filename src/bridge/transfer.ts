@@ -3,13 +3,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { dirname } from "node:path";
 import { folderName, getConnection, mountedFolders, pendingFolders, storageReady, type Connection } from "../lib/connections.ts";
 import { decrypt, encrypt } from "../lib/crypto.ts";
-import { bytes } from "../lib/format.ts";
 import { driveQuota } from "../lib/google.ts";
 import { planShares } from "../lib/shares.ts";
 import { adoptUser, getTransfer, listTransfers, loginOf, manifestPath, patchTransfer, sameSnapshot, sealPlan, snapshotOf, topEntries, type Transfer } from "../lib/transfers.ts";
 import { finishLogin, isForeign, list, LoginRejected, purge, revoke, whoami, type Entry, type Login } from "../lib/webdav.ts";
 import { sweepLookups } from "../lib/folders.ts";
 import { at, explain, rclone, remoteOf, type Env } from "./remote.ts";
+import { AppError, pack, say, sayOf, unreachable } from "../lib/i18n.ts";
 
 const BATCH_FILES = 100, BATCH_BYTES = 1e9, RETRY_MS = 60_000, RECHECK_MS = 10 * 60_000;
 const jobs = new Map<string, { abort: AbortController; done: Promise<void>; folder: string }>();
@@ -18,15 +18,15 @@ let sweepAt = 0;
 type Refresh = (id: string) => Promise<void>;
 const pause = new Map<string, number>();
 /** Needs a person: retrying alone does not help. */
-class Blocked extends Error {}
+class Blocked extends AppError {}
 
 async function walk(c: Connection, l: Login, signal: AbortSignal) {
-  for (const f of pendingFolders(c)) if (await isForeign(c, l, f.path.slice(1))) throw new Blocked(`„${folderName(f.path)}“ ist in Nextcloud schon ein externer oder geteilter Ordner. Daraus wird nichts übertragen.`);
+  for (const f of pendingFolders(c)) if (await isForeign(c, l, f.path.slice(1))) throw new Blocked("“{folder}” is already an external or shared folder in Nextcloud. Nothing is transferred from it.", { folder: folderName(f.path) });
   const top = await topEntries(c, l), files: Entry[] = [], empty: string[] = [];
   const queue = top.filter((e) => e.dir);
   const take = (entries: Entry[]) => { for (const e of entries) {
-    if (e.encrypted) throw new Blocked(`„${e.path}“ ist Ende-zu-Ende verschlüsselt. Solche Ordner lassen sich nicht übertragen.`);
-    if (/[\r\n]/.test(e.path)) throw new Blocked(`Der Name „${e.path}“ enthält einen Zeilenumbruch. Bitte in Nextcloud umbenennen.`);
+    if (e.encrypted) throw new Blocked("“{path}” is end-to-end encrypted. Such folders cannot be transferred.", { path: e.path });
+    if (/[\r\n]/.test(e.path)) throw new Blocked("The name “{path}” contains a line break. Please rename it in Nextcloud.", { path: e.path });
     if (!e.dir) files.push(e);
   } };
   take(top);
@@ -40,7 +40,7 @@ async function walk(c: Connection, l: Login, signal: AbortSignal) {
         list(c, l, dir.path).then((children) => {
           if (!children) return; // Deleted meanwhile, the next round notices
           const alien = children.find((e) => e.foreign);
-          if (alien) throw new Blocked(`In „${dir.path}“ liegt mit „${alien.path.split("/").pop()}“ ein geteilter oder externer Ordner. Bitte in Nextcloud auf die oberste Ebene verschieben.`);
+          if (alien) throw new Blocked("“{folder}” contains the shared or external folder “{name}”. Please move it to the top level in Nextcloud.", { folder: dir.path, name: alien.path.split("/").pop()! });
           take(children);
           if (!children.length) empty.push(dir.path);
           queue.push(...children.filter((e) => e.dir));
@@ -56,9 +56,9 @@ async function walk(c: Connection, l: Login, signal: AbortSignal) {
 
 async function copyAll(c: Connection, l: Login, signal: AbortSignal, refresh: Refresh) {
   const target = remoteOf(c), path = manifestPath(c.id);
-  if (!target) throw new Blocked("Der Google-Client fehlt.");
+  if (!target) throw new Blocked("The Google client is missing.");
   const { out: obscured, code } = await rclone(["obscure", "-"], target.env, signal, l.password);
-  if (code) throw new Error("rclone ließ sich nicht starten.");
+  if (code) throw new AppError("rclone could not be started.");
   const env: Env = { ...target.env, RCLONE_CONFIG_NC_TYPE: "webdav", RCLONE_CONFIG_NC_VENDOR: "nextcloud", RCLONE_CONFIG_NC_USER: l.user, RCLONE_CONFIG_NC_PASS: obscured.trim(),
     RCLONE_CONFIG_NC_URL: `${c.nextcloud_url}/remote.php/dav/files/${encodeURIComponent(c.nextcloud_user)}` };
   const source = "nc:";
@@ -68,7 +68,7 @@ async function copyAll(c: Connection, l: Login, signal: AbortSignal, refresh: Re
     if (r.code) {
       const line = r.err.split("\n").find((x) => /ERROR|CRITICAL|Fatal/i.test(x)) ?? "";
       console.log(`[${c.name}] transfer: ${line.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300)}`);
-      throw new Error(explain(r.err) || "Beim Übertragen gab es einen Fehler. Die Brücke versucht es gleich noch einmal.");
+      throw new AppError(explain(r.err) ?? say("There was an error during the transfer. The bridge will try again shortly."));
     }
     return r.out;
   };
@@ -91,7 +91,7 @@ async function copyAll(c: Connection, l: Login, signal: AbortSignal, refresh: Re
 
   // Never mixes with or overwrites files that are already there
   for (const f of pendingFolders(c)) if (!checked.has(f.path)) {
-    if ((await run(["lsf", at(target, f.path.slice(1)), "-R", "--files-only"])).trim()) throw new Blocked(`Am Ziel liegen für „${folderName(f.path)}“ schon Dateien. Übertragen wird nur in einen leeren Ordner.`);
+    if ((await run(["lsf", at(target, f.path.slice(1)), "-R", "--files-only"])).trim()) throw new Blocked("The target already has files for “{folder}”. A transfer only goes into an empty folder.", { folder: folderName(f.path) });
     appendFileSync(path, `\n${JSON.stringify([f.path, "checked"])}\n`);
   }
 
@@ -116,7 +116,7 @@ async function copyAll(c: Connection, l: Login, signal: AbortSignal, refresh: Re
     }
     if (c.storage === "gdrive") {
       const q = await driveQuota(c);
-      if (q.limit && q.limit - q.used < left) throw new Blocked(`Bei Google sind nur ${bytes(Math.max(0, q.limit - q.used))} frei, gebraucht werden noch ${bytes(left)}.`);
+      if (q.limit && q.limit - q.used < left) throw new Blocked("Only {free} are free at Google, {needed} are still needed.", { free: { bytes: Math.max(0, q.limit - q.used) }, needed: { bytes: left } });
     }
     // Files the customer deleted or renamed after they were copied
     const goneFiles = gone.filter((p) => !p.endsWith("/"));
@@ -154,10 +154,10 @@ async function step(c: Connection, t: Transfer, signal: AbortSignal, refresh: Re
     if (!t.login_token) return;
     const login = await finishLogin(c, decrypt(t.login_token));
     if (!login) return;
-    const id = await whoami(c, login), refused = id ? adoptUser(c, id) : "Nextcloud verrät nicht, wer sich angemeldet hat. Bitte noch einmal anmelden.";
+    const id = await whoami(c, login), refused = id ? adoptUser(c, id) : say("Nextcloud does not reveal who logged in. Please log in again.");
     if (refused) {
       await revoke(c, login);
-      patchTransfer(c.id, { login_token: null, message: refused });
+      patchTransfer(c.id, { login_token: null, message: pack(refused) });
       return;
     }
     patchTransfer(c.id, { state: "running", login_token: null, credentials: encrypt(JSON.stringify(login)), message: "" }, "waiting");
@@ -194,10 +194,10 @@ export function syncTransfers(refresh: Refresh) {
     const abort = new AbortController();
     const done = step(c, t, abort.signal, refresh).then(() => { pause.delete(id); }, (e) => {
       if (abort.signal.aborted || !getTransfer(id)) return;
-      const message = e instanceof Error ? e.message : "Unbekannter Fehler";
+      const message = pack(sayOf(e));
       if (e instanceof LoginRejected && t.state !== "purging") patchTransfer(id, { state: "waiting", credentials: null, message }, t.state);
       else if (e instanceof Blocked) patchTransfer(id, { state: "error", message }, t.state);
-      else { pause.set(id, Date.now() + RETRY_MS); patchTransfer(id, { message: /fetch failed|timeout|aborted/i.test(message) ? "Nextcloud antwortet gerade nicht. Die Brücke versucht es weiter." : message }, t.state); }
+      else { pause.set(id, Date.now() + RETRY_MS); patchTransfer(id, { message: unreachable(e) ? pack(say("Nextcloud is not responding right now. The bridge keeps trying.")) : message }, t.state); }
     }).finally(() => { jobs.delete(id); });
     jobs.set(id, { abort, done, folder: scope(c) });
   }

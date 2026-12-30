@@ -6,6 +6,7 @@ import { dataDir, db } from "./db.ts";
 import { mount, unmount, type Admin } from "./nextcloud.ts";
 import { allowAddresses, handOver, planShares, recreate, resetAddresses, takeBack, type SharePlan } from "./shares.ts";
 import { beginLogin, dav, fileUrl, list, listTrash, restore, revoke, type Entry, type Login } from "./webdav.ts";
+import { AppError, say, sayOf, type Message } from "./i18n.ts";
 
 /**
  * Moves files a customer already has in Nextcloud to the storage behind the bridge.
@@ -46,13 +47,13 @@ export const planOf = (t: Transfer): SharePlan | null => t.share_plan ? JSON.par
 export const sealPlan = (p: SharePlan) => encrypt(JSON.stringify(p));
 
 /** Whoever logs in and grants access is the account of this connection. Returns why not, or nothing. */
-export function adoptUser(c: Connection, user: string) {
+export function adoptUser(c: Connection, user: string): Message | null {
   const now = getConnection(c.id), t = getTransfer(c.id);
-  if (!now || now.nextcloud_user === user) return "";
-  if (mountedFolders(now).length) return `Angemeldet wurde „${user}“, die Brücke ist aber für „${now.nextcloud_user}“ eingebunden. Für ein anderes Konto zuerst die Einbindung entfernen.`;
-  if (t && !["waiting", "done"].includes(t.state)) return `Angemeldet wurde „${user}“, es werden aber gerade die Dateien von „${now.nextcloud_user}“ übertragen. Für ein anderes Konto zuerst die Übertragung ausschalten.`;
+  if (!now || now.nextcloud_user === user) return null;
+  if (mountedFolders(now).length) return say("“{user}” logged in, but the bridge is mounted for “{current}”. Remove the mount first to use another account.", { user, current: now.nextcloud_user });
+  if (t && !["waiting", "done"].includes(t.state)) return say("“{user}” logged in, but the files of “{current}” are being transferred. Turn off the transfer first to use another account.", { user, current: now.nextcloud_user });
   updateConnection(c.id, { nextcloud_user: user });
-  return "";
+  return null;
 }
 
 export async function startLogin(c: Connection) {
@@ -61,8 +62,8 @@ export async function startLogin(c: Connection) {
   return url;
 }
 export async function cancelTransfer(c: Connection, t: Transfer) {
-  if (!cancellable(t)) throw new Error("Die Übertragung ist schon umgeschaltet und lässt sich nicht mehr abbrechen.");
-  if (!db().prepare("DELETE FROM transfers WHERE connection_id = ? AND state = ?").run(c.id, t.state).changes) throw new Error("Der Stand hat sich gerade geändert. Bitte noch einmal versuchen.");
+  if (!cancellable(t)) throw new AppError("The transfer has already been switched over and can no longer be cancelled.");
+  if (!db().prepare("DELETE FROM transfers WHERE connection_id = ? AND state = ?").run(c.id, t.state).changes) throw new AppError("The state has just changed. Please try again.");
   const login = loginOf(t);
   if (login) await revoke(c, login);
 }
@@ -81,14 +82,14 @@ export function sameSnapshot(a: Record<string, string>, b: Record<string, string
   return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
-export async function switchOver(c: Connection, t: Transfer, admin: Admin): Promise<string | null> {
+export async function switchOver(c: Connection, t: Transfer, admin: Admin): Promise<Message | null> {
   const login = loginOf(t), retry = t.state === "switching";
-  if (c.root_folder) throw new Error("Die Brücke sortiert die Dateien gerade um. Bitte gleich noch einmal versuchen.");
-  if (!login || !t.snapshot) throw new Error("Die Übertragung ist noch nicht fertig.");
+  if (c.root_folder) throw new AppError("The bridge is rearranging the files. Please try again in a moment.");
+  if (!login || !t.snapshot) throw new AppError("The transfer is not finished yet.");
   if (!switchable(t) || !db().prepare("UPDATE transfers SET state = 'switching', message = '', updated_at = ? WHERE connection_id = ? AND state = ? AND updated_at = ?")
-    .run(Date.now(), c.id, t.state, t.updated_at).changes) throw new Error("Das Umschalten läuft schon.");
+    .run(Date.now(), c.id, t.state, t.updated_at).changes) throw new AppError("The switch is already running.");
   const expected = JSON.parse(t.snapshot) as Record<string, string>;
-  const again = () => { patchTransfer(c.id, { state: "running", snapshot: null, trash: null, share_plan: null }); return "In Nextcloud hat sich seit dem Vergleich etwas geändert. Die Brücke holt das gerade nach, danach bitte noch einmal umschalten."; };
+  const again = () => { patchTransfer(c.id, { state: "running", snapshot: null, trash: null, share_plan: null }); return say("Something has changed in Nextcloud since the comparison. The bridge is catching up, please switch over again afterwards."); };
   let trash: Trash | null = retry && t.trash ? JSON.parse(t.trash) : null, touched = Boolean(trash);
   const names = new Set(Object.keys(expected));
   // Before anything moves, so a repeated switch must not read the shares again
@@ -131,7 +132,7 @@ export async function switchOver(c: Connection, t: Transfer, admin: Admin): Prom
         if (r.text.includes(e.etag.replaceAll('"', "&quot;")) || r.text.includes(e.etag)) ({ status } = await dav(c, login, "DELETE", fileUrl(c, e.path)));
       }
       if (status === 412) { await undo(); return again(); }
-      if (status !== 204 && status !== 404) throw new Error(`Nextcloud verschiebt „${e.path}“ nicht in den Papierkorb (Status ${status}).`);
+      if (status !== 204 && status !== 404) throw new AppError("Nextcloud does not move “{path}” to the trash (status {status}).", { path: e.path, status });
     }
     await collect();
     for (const f of pendingFolders(c)) setMount(c.id, f.path, await mount(c, admin, f.path));
@@ -141,12 +142,12 @@ export async function switchOver(c: Connection, t: Transfer, admin: Admin): Prom
     await recreate(c, login, plan, savePlan).catch((e) => console.error("shares:", e instanceof Error ? e.message : e));
     return null;
   } catch (e) {
-    const why = e instanceof Error ? e.message : "Unbekannter Fehler";
+    const why = sayOf(e);
     if (!touched) { patchTransfer(c.id, { state: "ready", trash: null }); throw e; }
     if (getTransfer(c.id)?.state === "switched") throw e;
     try { await undo(); patchTransfer(c.id, { state: "running", snapshot: null, trash: null, share_plan: null }); }
-    catch (inner) { throw new Error(`${why} Das Zurückholen ist nicht ganz gelungen: ${inner instanceof Error ? inner.message : inner} Alle Dateien sind auch bei Google vorhanden. In 15 Minuten kannst du das Umschalten erneut versuchen.`); }
-    throw new Error(`${why} Alle Dateien und Freigaben sind wieder an ihrem Platz in Nextcloud.`);
+    catch (inner) { throw new AppError([why, say("Bringing the files back did not fully work: {reason} All files also exist at Google. You can try the switch again in 15 minutes.", { reason: sayOf(inner) })]); }
+    throw new AppError([why, say("All files and shares are back in their place in Nextcloud.")]);
   } finally {
     await resetAddresses(c, admin, plan).catch(() => {});
     if (planned && getTransfer(c.id)?.share_plan) savePlan();
@@ -155,7 +156,7 @@ export async function switchOver(c: Connection, t: Transfer, admin: Admin): Prom
 
 export async function repeatShares(c: Connection, t: Transfer, admin: Admin) {
   const login = loginOf(t), plan = planOf(t);
-  if (!login || !plan || t.state !== "switched" || !mountedFolders(c).length) throw new Error("Hier gibt es keine Freigaben anzulegen.");
+  if (!login || !plan || t.state !== "switched" || !mountedFolders(c).length) throw new AppError("There are no shares to create here.");
   const save = () => { patchTransfer(c.id, { share_plan: sealPlan(plan) }); };
   await allowAddresses(c, admin, plan);
   save();
@@ -166,5 +167,5 @@ export async function repeatShares(c: Connection, t: Transfer, admin: Admin) {
 /** Folders whose originals are in the trash, but that are not mounted any more. */
 export function unmountedAgain(c: Connection, t: Transfer) {
   const folders = (JSON.parse(t.trash ?? "{}") as Partial<Trash>).folders, mounted = mountedFolders(c).map((f) => f.path);
-  return folders ? folders.filter((p) => !mounted.includes(p)).map(folderName) : mounted.length ? [] : ["alle Ordner"];
+  return folders ? folders.filter((p) => !mounted.includes(p)).map(folderName) : mounted.length ? [] : [say("all folders")];
 }

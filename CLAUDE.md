@@ -6,7 +6,7 @@ This repository is public. It holds the app, its documentation and the image bui
 
 - No real domains, server names, paths, customer names or email addresses, not even in placeholders, tests or screenshots. Use `example.com` and invented names.
 - Server setup and deployment files do not belong here.
-- Docs, comments, commit messages and PRs are in English. The interface is in German.
+- Docs, comments, commit messages and PRs are in English. Interface texts are written in English where they are used, with the German one in `src/lib/de.ts`. Messages for the database go through `pack()`, so they are translated when shown.
 
 ## Checks
 

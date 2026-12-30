@@ -17,7 +17,7 @@ Two processes share one SQLite database in `DATA_DIR`:
 
 ## Screenshots
 
-The interface is in German. All names and files shown are made up.
+All names and files shown are made up.
 
 **Overview of all connections**
 
@@ -40,15 +40,21 @@ npm run bridge    # second terminal
 
 Set `ALLOW_LOCAL_STORAGE=1` to try everything with a local folder instead of Google Drive. A Nextcloud that reaches the bridge under a private address also needs `occ config:system:set allow_local_remote_servers --value=true --type=boolean`.
 
+## Language
+
+The interface comes in English and German. Everyone can switch at the bottom of the sidebar, on the sign-in page and in the customer area; the browser remembers the choice. `APP_LANGUAGE=de` makes German the default, also for emails to customers. Without it, the default is English. Dates use the time zone from `TZ`.
+
+Texts are written in English in the code, `src/lib/de.ts` holds the German ones. A text without a German entry fails `npm run typecheck`.
+
 ## Google
 
 Create a Google Cloud project used for nothing else, enable the Drive API and add an OAuth client of type "Web application" with the redirect URI shown in the connection under "Google Drive". The scope is `drive.file`: the bridge only sees files created through this project. While the consent screen is in "Testing", Google ends each consent after 7 days.
 
 ## Customers
 
-The administrator signs in with `APP_PASSWORD` under "Als Administrator anmelden". Customers get an invitation by email, choose their own password and only see their own connections, where they connect Google themselves. Invitations are valid once and for 7 days; a new one replaces the old one and also serves as a password reset.
+The administrator signs in with `APP_PASSWORD` under "Sign in as administrator". Customers get an invitation by email, choose their own password and only see their own connections, where they connect Google themselves. Invitations are valid once and for 7 days; a new one replaces the old one and also serves as a password reset.
 
-Set up the mail server under "E-Mail-Versand". Without it, the app shows the invitation as a link to pass on. Links start with `APP_URL`, so customers can only open them once the app runs under a public address.
+Set up the mail server under "Email". Without it, the app shows the invitation as a link to pass on. Links start with `APP_URL`, so customers can only open them once the app runs under a public address.
 
 ## Run on a server
 
@@ -56,7 +62,7 @@ Every push to `main` publishes an image under `ghcr.io/<owner>/<repository>`, ta
 
 | Container | Command | Port | Environment |
 |---|---|---|---|
-| Web interface | default | 3100 | `APP_SECRET`, `APP_PASSWORD`, `APP_URL`, `BRIDGE_PUBLIC_URL` |
+| Web interface | default | 3100 | `APP_SECRET`, `APP_PASSWORD`, `APP_URL`, `BRIDGE_PUBLIC_URL`, optional `APP_LANGUAGE` and `TZ` |
 | Bridge | `node src/bridge/main.ts` | 8090 | `APP_SECRET`, `BRIDGE_HOST=0.0.0.0`, `BRIDGE_PORT=8090` |
 
 - Put a reverse proxy with HTTPS in front and give each container its own domain. Files that customers upload must not be served from the origin of the web interface.
@@ -66,7 +72,7 @@ Every push to `main` publishes an image under `ghcr.io/<owner>/<repository>`, ta
 
 ## Choosing folders
 
-A connection stores either all files of the user or one or more folders at Google. The administrator chooses them when creating the connection and can change the choice under “Einstellungen” at any time except during the moment of the switch. The app can show the existing folders after a login to Nextcloud; the app password is handed back within about an hour. A login made while creating the connection is also used for the transfer, so nobody has to log in twice. Any account that logs in and grants access becomes the account of the connection, unless another account is already mounted or being transferred.
+A connection stores either all files of the user or one or more folders at Google. The administrator chooses them when creating the connection and can change the choice under "Settings" at any time except during the moment of the switch. The app can show the existing folders after a login to Nextcloud; the app password is handed back within about an hour. A login made while creating the connection is also used for the transfer, so nobody has to log in twice. Any account that logs in and grants access becomes the account of the connection, unless another account is already mounted or being transferred.
 
 Every folder is mounted separately and keeps its path inside the Google folder, for example `Projects/2026`. Added folders are mounted in a second step, so their existing files can be transferred first. A removed folder is unmounted, which needs the Nextcloud administrator once; its files stay at Google and are back when the folder is chosen and mounted again. A running transfer starts over with the new choice.
 
@@ -76,12 +82,12 @@ Connections from versions with a single folder kept its files at the top of the 
 
 ## Files that already exist
 
-Turn on "Vorhandene Dateien übertragen" to move files a customer already has in Nextcloud:
+Turn on "Transfer existing files" to move files a customer already has in Nextcloud:
 
 1. The customer logs in to Nextcloud once and approves access. The bridge gets an app password, never the real one, and returns it at the end.
 2. The bridge copies everything into the empty target folder in the background and compares both sides byte by byte. This downloads every file twice. Nextcloud stays untouched, and changes made meanwhile are copied as well.
-3. "Jetzt umschalten" checks that nothing changed since, moves the originals to the Nextcloud trash and mounts the bridge. If mounting fails, the originals are restored.
-4. "Originale endgültig löschen" removes exactly these files from the trash. Until then they still use space on the hosting, and Nextcloud may expire them earlier by its own trash rules.
+3. "Switch over now" checks that nothing changed since, moves the originals to the Nextcloud trash and mounts the bridge. If mounting fails, the originals are restored.
+4. "Delete originals for good" removes exactly these files from the trash. Until then they still use space on the hosting, and Nextcloud may expire them earlier by its own trash rules.
 
 Shares with users, groups and by link are created again after the switch, with permissions, expiry date, label and note. Links keep their address if Nextcloud supports chosen addresses; the bridge allows them for the moment of the switch and then restores the setting. Password protected links get a new password, shown to the administrator, because Nextcloud does not reveal the old one. Shares by email, to other servers, teams or Talk rooms and shares passed on by recipients are listed but not restored. Recipients who had renamed or moved a share find it under its original name again.
 
@@ -92,7 +98,7 @@ Favorites, comments, tags and old versions of moved files are lost. Files shared
 - **Uploads arrive in two steps.** Nextcloud reports success once a file is on the bridge; Google gets it afterwards. `DATA_DIR` therefore holds customer files and must be on a persistent disk.
 - **Still stored on the hosting:** Nextcloud itself, previews, trash, old versions and chunks of running uploads. Assembling a large file briefly needs twice its size there.
 - **Big files need `'davstorage.request_timeout' => 3600`** in Nextcloud's `config.php`. Nextcloud always fetches the whole file, even for a small range, and gives up after 30 seconds by default. The app shows this line before mounting and before the switch, unless a check has found it.
-- **Checking `config.php`:** under "Nextcloud", "Prüfen, was schon gesetzt ist" ticks off the suggested lines that are already there. Nextcloud has no API for this, so its bundled Support app writes a system report into the administrator's files and shares it by a password protected link. The app reads the five values, keeps nothing else and deletes the report, also from the trash.
+- **Checking `config.php`:** under "Nextcloud", "Check what is already set" ticks off the suggested lines that are already there. Nextcloud has no API for this, so its bundled Support app writes a system report into the administrator's files and shares it by a password protected link. The app reads the five values, keeps nothing else and deletes the report, also from the trash.
 - **Mounting `/` hides existing local files** of that user. They are not moved or deleted unless you use the transfer above.
 - **Files changed directly in Google Drive** are not supported: files added there are invisible to the bridge.
 - One connection serves one Nextcloud user.

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mountedFolders, setReady, setRootFolder, type Connection } from "../lib/connections.ts";
 import { manifestPath } from "../lib/transfers.ts";
 import { at, rclone, remoteOf } from "./remote.ts";
+import { AppError } from "../lib/i18n.ts";
 
 const PARKED = ".cloud-bridge-move";
 
@@ -12,11 +13,11 @@ export const needsWork = (c: Connection) => c.root_folder ? mustMove(c) : c.fold
 /** Gives every chosen folder its place at Google. Can be repeated after a crash at any point. */
 export async function prepare(c: Connection) {
   const target = remoteOf(c);
-  if (!target) throw new Error("Der Google-Client fehlt.");
+  if (!target) throw new AppError("The Google client is missing.");
   const run = async (args: string[], minutes = 2) => {
     const r = await rclone(args, target.env, AbortSignal.timeout(minutes * 60_000));
     if (r.code) console.log(`[${c.name}] prepare: ${(r.err.split("\n").find((x) => /ERROR|CRITICAL|Fatal/i.test(x)) ?? r.err.split("\n")[0] ?? "").replace(/https?:\/\/\S+/g, "<url>").slice(0, 300)}`);
-    if (r.code) throw new Error("Die Ordner ließen sich bei Google nicht anlegen. Die Brücke versucht es gleich noch einmal.");
+    if (r.code) throw new AppError("The folders could not be created at Google. The bridge will try again shortly.");
     return r.out.split("\n").filter(Boolean);
   };
   const top = () => run(["lsf", target.remote, "--max-depth", "1"]);

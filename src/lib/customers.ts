@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { db } from "./db.ts";
+import { AppError, say } from "./i18n.ts";
 
 export type Customer = { id: string; name: string; email: string; password_hash: string | null; blocked: number;
   session_version: number; created_at: number; last_login: number | null };
@@ -16,17 +17,17 @@ const DUMMY = `${Buffer.alloc(16).toString("base64")}:${Buffer.alloc(32).toStrin
 
 export const listCustomers = () => db().prepare("SELECT * FROM customers ORDER BY name COLLATE NOCASE").all() as unknown as Customer[];
 export const getCustomer = (id: string) => db().prepare("SELECT * FROM customers WHERE id = ?").get(id) as unknown as Customer | undefined;
-export const customerState = (c: Customer) => c.blocked ? { tone: "bad", label: "Gesperrt" } as const
-  : c.password_hash ? { tone: "ok", label: "Aktiv" } as const : { tone: "busy", label: "Eingeladen" } as const;
+export const customerState = (c: Customer) => c.blocked ? { tone: "bad", label: say("Blocked") } as const
+  : c.password_hash ? { tone: "ok", label: say("Active") } as const : { tone: "busy", label: say("Invited") } as const;
 
 function clean(name: string, email: string) {
   const mail = email.trim().toLowerCase();
-  if (!name.trim()) throw new Error("Der Name fehlt.");
-  if (mail.length > 254 || !/^[^\s@<>",;:]+@[^\s@<>",;:]+\.[^\s@<>",;:]+$/.test(mail)) throw new Error("Die E-Mail-Adresse ist ungültig.");
+  if (!name.trim()) throw new AppError("The name is missing.");
+  if (mail.length > 254 || !/^[^\s@<>",;:]+@[^\s@<>",;:]+\.[^\s@<>",;:]+$/.test(mail)) throw new AppError("The email address is not valid.");
   return [name.trim().replace(/\s+/g, " ").slice(0, 120), mail] as const;
 }
 function taken(e: unknown): never {
-  throw e instanceof Error && /UNIQUE/.test(e.message) ? new Error("Einen Kunden mit dieser E-Mail-Adresse gibt es schon.") : e;
+  throw e instanceof Error && /UNIQUE/.test(e.message) ? new AppError("A customer with this email address already exists.") : e;
 }
 
 export function createCustomer(name: string, email: string) {

@@ -9,29 +9,36 @@ import { GoogleGuide } from "@/components/google-guide";
 import { Icon } from "@/components/icons";
 import { Shell } from "@/components/shell";
 import { AdminTransfer, TimeoutHint, percent } from "@/components/transfer";
-import { accountName, Avatar, Badge, Bar, describe, Flow, quotaOf, scopeName, Uploads } from "@/components/track";
+import { accountName, Avatar, Badge, Bar, describe, fileCount, Flow, quotaOf, scopeName, Uploads } from "@/components/track";
 import { requireAdmin } from "@/lib/auth";
 import { configLines, type CheckedLine } from "@/lib/config-lines";
 import { bridgeAddress, fullyMounted, getConnection, googleClient, mountedFolders, pendingFolders, storageReady, type Folder } from "@/lib/connections";
 import { customerState, getCustomer } from "@/lib/customers";
-import { bytes, when } from "@/lib/format";
+import { say, type Say } from "@/lib/i18n";
+import { getTr } from "@/lib/lang";
+import { Rich } from "@/components/rich";
 import { blocksMount, getTransfer } from "@/lib/transfers";
 
-function AdminFields({ id, hint = "Ein App-Passwort reicht nicht." }: { id: string; hint?: string }) {
+async function AdminFields({ id, hint = say("An app password is not enough.") }: { id: string; hint?: Say }) {
+  const tr = await getTr();
   return (<><input type="hidden" name="id" value={id} />
-    <label className="field">Nextcloud-Administrator<input name="admin" autoComplete="off" required /></label>
-    <label className="field">Passwort<input type="password" name="password" autoComplete="off" required /><small>Wird einmal benutzt und nicht gespeichert. {hint}</small></label></>);
+    <label className="field">{tr("Nextcloud administrator")}<input name="admin" autoComplete="off" required /></label>
+    <label className="field">{tr("Password")}<input type="password" name="password" autoComplete="off" required /><small>{tr("Used once and not stored.")} {tr.show(hint)}</small></label></>);
 }
 
-const Lines = ({ lines }: { lines: (CheckedLine & { current?: string })[] }) => <dl className="copies">{lines.map((l) => l.state === "set"
-  ? <div key={l.label} className="copy"><dt>{l.label}</dt><dd>{l.code}</dd><span className="set"><Icon name="check" size={16} />Gesetzt</span></div>
-  : <Copy key={l.label} label={l.label} value={l.code} current={l.current} />)}</dl>;
+async function Lines({ lines }: { lines: (CheckedLine & { current?: string })[] }) {
+  const tr = await getTr();
+  return <dl className="copies">{lines.map((l) => l.state === "set"
+  ? <div key={l.label} className="copy"><dt>{tr(l.label)}</dt><dd>{l.code}</dd><span className="set"><Icon name="check" size={16} />{tr("Set")}</span></div>
+  : <Copy key={l.label} label={tr(l.label)} value={l.code} current={l.current} />)}</dl>;
+}
 
-const TABS = { overview: "Übersicht", google: "Google Drive", nextcloud: "Nextcloud", settings: "Einstellungen" } as const;
+const TABS = { overview: say("Overview"), google: "Google Drive", nextcloud: "Nextcloud", settings: say("Settings") };
 type Tab = keyof typeof TABS;
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
   await requireAdmin();
+  const tr = await getTr();
   const c = getConnection((await params).id);
   if (!c) notFound();
   const wanted = (await searchParams).tab ?? "overview", tab: Tab = Object.hasOwn(TABS, wanted) ? (wanted as Tab) : "overview";
@@ -45,94 +52,94 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const t = getTransfer(c.id), moving = blocksMount(t);
   const config = configLines(c);
   const steps = [
-    { name: "Nextcloud geprüft", done: true }, { name: local ? "Testordner angelegt" : "Google verbunden", done: ready },
-    { name: "Brücke läuft", done: ready && running }, ...(t ? [{ name: "Dateien übertragen", done: !moving }] : []), { name: "Eingebunden", done: fullyMounted(c) }];
+    { name: tr("Nextcloud checked"), done: true }, { name: local ? tr("Test folder created") : tr("Google connected"), done: ready },
+    { name: tr("Bridge running"), done: ready && running }, ...(t ? [{ name: tr("Files transferred"), done: !moving }] : []), { name: tr("Mounted"), done: fullyMounted(c) }];
   const next = steps.findIndex((s) => !s.done);
 
   return (<Shell><LiveRefresh every={d.tone === "busy" ? 2000 : 4000} />
-    <nav className="crumbs" aria-label="Brotkrumen"><Link href="/">Verbindungen</Link><Icon name="right" size={16} /><span>{c.name}</span></nav>
-    <header className="head"><Avatar name={c.name} large /><div><h1>{c.name} <Badge tone={d.tone}>{d.label}</Badge></h1><p>{c.nextcloud_user} auf {new URL(c.nextcloud_url).host}, {scopeName(c)}</p></div>
-      <div className="tools"><ActionForm key={c.enabled} action={toggle} submit={c.enabled ? "Pausieren" : "Fortsetzen"} tone="quiet">{id}</ActionForm>
-        <a className="button primary" href={c.nextcloud_url} target="_blank" rel="noreferrer"><Icon name="cloud" />Nextcloud öffnen</a></div></header>
+    <nav className="crumbs" aria-label={tr("Breadcrumbs")}><Link href="/">{tr("Connections")}</Link><Icon name="right" size={16} /><span>{c.name}</span></nav>
+    <header className="head"><Avatar name={c.name} large /><div><h1>{c.name} <Badge tone={d.tone}>{tr.show(d.label)}</Badge></h1><p>{tr("{user} on {host}, {scope}", { user: c.nextcloud_user, host: new URL(c.nextcloud_url).host, scope: scopeName(c) })}</p></div>
+      <div className="tools"><ActionForm key={c.enabled} action={toggle} submit={c.enabled ? tr("Pause") : tr("Resume")} tone="quiet">{id}</ActionForm>
+        <a className="button primary" href={c.nextcloud_url} target="_blank" rel="noreferrer"><Icon name="cloud" />{tr("Open Nextcloud")}</a></div></header>
 
     <dl className="strip">
-      <div><dt>Unterwegs zu Google</dt><dd>{pending ? <Badge tone="busy">{pending} Dateien</Badge> : "Nichts"}</dd></div>
-      <div><dt>Speicher bei Google</dt><dd>{quota?.limit ? <><span>{Math.round(quota.used / quota.limit * 100)} %</span><Bar value={quota.used / quota.limit * 100} label="Belegter Speicher bei Google" /></> : quota ? bytes(quota.used) : local ? "Testordner" : "Unbekannt"}</dd></div>
-      <div><dt>Zwischenspeicher</dt><dd><span>{bytes(cached)}</span><Bar value={cached / (c.cache_gb * 1e9) * 100} label={`${bytes(cached)} von ${c.cache_gb} GB`} /></dd></div>
-      <div><dt>Eingebunden</dt><dd>{fullyMounted(c) ? "Ja" : <Badge tone="todo">{mounted.length ? `${mounted.length} von ${c.folders.length} Ordnern` : "Noch nicht"}</Badge>}</dd></div>
+      <div><dt>{tr("On the way to Google")}</dt><dd>{pending ? <Badge tone="busy">{tr.show(fileCount(pending))}</Badge> : tr("Nothing")}</dd></div>
+      <div><dt>{tr("Storage at Google")}</dt><dd>{quota?.limit ? <><span>{tr("{percent}%", { percent: Math.round(quota.used / quota.limit * 100) })}</span><Bar value={quota.used / quota.limit * 100} label={tr("Used storage at Google")} /></> : quota ? tr.bytes(quota.used) : local ? tr("Test folder") : tr("Unknown")}</dd></div>
+      <div><dt>{tr("Cache")}</dt><dd><span>{tr.bytes(cached)}</span><Bar value={cached / (c.cache_gb * 1e9) * 100} label={tr("{used} of {total}", { used: { bytes: cached }, total: `${c.cache_gb} GB` })} /></dd></div>
+      <div><dt>{tr("Mounted")}</dt><dd>{fullyMounted(c) ? tr("Yes") : <Badge tone="todo">{mounted.length ? tr("{count} of {total} folders", { count: mounted.length, total: c.folders.length }) : tr("Not yet")}</Badge>}</dd></div>
     </dl>
-    {raw && <p className="note bad" role="alert">{decodeURIComponent(raw)}</p>}
+    {raw && <p className="note bad" role="alert">{tr.stored(decodeURIComponent(raw))}</p>}
 
-    <nav className="tabs" aria-label="Bereiche">{(Object.keys(TABS) as Tab[]).filter((t) => !(local && t === "google")).map((t) =>
-      <Link key={t} href={href(t)} aria-current={t === tab ? "page" : undefined} scroll={false}>{TABS[t]}</Link>)}</nav>
+    <nav className="tabs" aria-label={tr("Sections")}>{(Object.keys(TABS) as Tab[]).filter((t) => !(local && t === "google")).map((t) =>
+      <Link key={t} href={href(t)} aria-current={t === tab ? "page" : undefined} scroll={false}>{tr.show(TABS[t])}</Link>)}</nav>
 
     {tab === "overview" && <div className="columns wide-left">
       <div className="stack">
-        <section className="card"><h2><Icon name="route" />Weg der Dateien<small>{d.detail}</small></h2><Flow c={c} /><Uploads c={c} /></section>
-        <section className="card"><h2><Icon name="check" />Einrichtung<small>{steps.filter((s) => s.done).length} von {steps.length} erledigt</small></h2>
-          <ol className="stepper">{steps.map((s, i) => <li key={s.name} className={s.done ? "done" : i === next ? "now" : ""}><span className="mark">{s.done && <Icon name="check" size={16} />}</span><b>{s.name}</b><small>{s.done ? "Erledigt" : i === next ? "Als Nächstes" : "Danach"}</small></li>)}</ol></section>
+        <section className="card"><h2><Icon name="route" />{tr("Path of the files")}<small>{tr.show(d.detail)}</small></h2><Flow c={c} /><Uploads c={c} /></section>
+        <section className="card"><h2><Icon name="check" />{tr("Setup")}<small>{tr("{count} of {total} done", { count: steps.filter((s) => s.done).length, total: steps.length })}</small></h2>
+          <ol className="stepper">{steps.map((s, i) => <li key={s.name} className={s.done ? "done" : i === next ? "now" : ""}><span className="mark">{s.done && <Icon name="check" size={16} />}</span><b>{s.name}</b><small>{s.done ? tr("Done") : i === next ? tr("Next") : tr("Later")}</small></li>)}</ol></section>
       </div>
       <div className="stack">
-        {d.tone === "bad" ? <section className="card"><h2>Die Brücke hat ein Problem</h2><p>{d.detail}</p></section>
-        : next === 1 ? <section className="card glow"><h2>Google Drive verbinden</h2><p>Der Kunde meldet sich mit seinem Google-Konto an. Danach startet die Brücke von selbst.</p><p><Link className="button primary" href={href("google")}>Weiter zu Google Drive</Link></p></section>
-        : t && moving && next === 3 ? <section className="card glow"><h2>Vorhandene Dateien übertragen</h2><p>{t.state === "waiting" ? "Es fehlt noch die Anmeldung des Kunden bei seiner Nextcloud." : t.state === "error" ? t.message : t.state === "ready" ? "Alles ist kopiert und verglichen. Du kannst jetzt umschalten." : `${percent(t)} % sind bei Google angekommen.`}</p><p><Link className="button primary" href={href("nextcloud")}>Übertragung ansehen</Link></p></section>
-        : t?.state === "switched" ? <section className="card glow"><h2>Originale noch vorhanden</h2><p>Die alten Dateien liegen im Papierkorb der Nextcloud. Prüfe, ob alles da ist, und lösche sie dann.</p><p><Link className="button primary" href={href("nextcloud")}>Weiter zu Nextcloud</Link></p></section>
-        : next >= 0 && steps[next]!.name === "Eingebunden" ? <section className="card glow"><h2>In Nextcloud einbinden</h2><p>Die Brücke ist bereit. Ab dem Einbinden landen neue Dateien bei Google.</p><p><Link className="button primary" href={href("nextcloud")}>Weiter zu Nextcloud</Link></p></section>
-        : config.set === config.total ? <section className="card"><h2><Icon name="check" />Alles eingerichtet</h2><p>Die Nextcloud ist eingebunden und alle Zeilen in der config.php sind gesetzt.</p></section>
-        : <section className="card glow"><h2>Webspace klein halten</h2><p>Papierkorb, alte Versionen und Vorschaubilder bleiben auf dem Webspace. Ein paar Zeilen in der Nextcloud halten sie klein.</p><p><Link className="button primary" href={href("nextcloud")}>Zeilen ansehen</Link></p></section>}
-        <section className="card"><h2><Icon name="users" />Kundenzugang</h2>
-          {owner ? <><p><Link href={`/customers/${owner.id}`}>{owner.name}</Link> sieht diese Verbindung und kann Google selbst verbinden.</p><p><Badge tone={customerState(owner).tone}>{customerState(owner).label}</Badge></p></>
-            : <><p>Lade den Kunden ein, dann verbindet er Google selbst.</p><p><Link className="button quiet" href={`/customers/new?connection=${c.id}`}>Kunden einladen</Link></p></>}</section>
-        <section className="card"><h2><Icon name="drive" />Speicherort</h2><dl className="facts">
-          <div><dt>Konto</dt><dd>{accountName(c)}</dd></div>
-          {!local && c.folder_id && <div><dt>Ordner</dt><dd>Nextcloud {c.name}</dd></div>}
-          {quota && <div><dt>Belegt</dt><dd>{bytes(quota.used)}{quota.limit ? ` von ${bytes(quota.limit)}` : ""}</dd></div>}</dl></section>
+        {d.tone === "bad" ? <section className="card"><h2>{tr("The bridge has a problem")}</h2><p>{tr.show(d.detail)}</p></section>
+        : next === 1 ? <section className="card glow"><h2>{tr("Connect Google Drive")}</h2><p>{tr("The customer signs in with their Google account. The bridge then starts by itself.")}</p><p><Link className="button primary" href={href("google")}>{tr("Go to Google Drive")}</Link></p></section>
+        : t && moving && next === 3 ? <section className="card glow"><h2>{tr("Transfer existing files")}</h2><p>{t.state === "waiting" ? tr("The customer still has to log in to their Nextcloud.") : t.state === "error" ? tr.stored(t.message) : t.state === "ready" ? tr("Everything is copied and compared. You can switch over now.") : tr("{percent}% have reached Google.", { percent: percent(t) })}</p><p><Link className="button primary" href={href("nextcloud")}>{tr("View transfer")}</Link></p></section>
+        : t?.state === "switched" ? <section className="card glow"><h2>{tr("Originals still there")}</h2><p>{tr("The old files are in the trash of the Nextcloud. Check that everything is there, then delete them.")}</p><p><Link className="button primary" href={href("nextcloud")}>{tr("Go to Nextcloud")}</Link></p></section>
+        : next === steps.length - 1 ? <section className="card glow"><h2>{tr("Mount in Nextcloud")}</h2><p>{tr("The bridge is ready. Once it is mounted, new files go to Google.")}</p><p><Link className="button primary" href={href("nextcloud")}>{tr("Go to Nextcloud")}</Link></p></section>
+        : config.set === config.total ? <section className="card"><h2><Icon name="check" />{tr("Everything is set up")}</h2><p>{tr("The Nextcloud is mounted and all lines in config.php are set.")}</p></section>
+        : <section className="card glow"><h2>{tr("Keep the web hosting small")}</h2><p>{tr("Trash, old versions and previews stay on the web hosting. A few lines in the Nextcloud keep them small.")}</p><p><Link className="button primary" href={href("nextcloud")}>{tr("View lines")}</Link></p></section>}
+        <section className="card"><h2><Icon name="users" />{tr("Customer access")}</h2>
+          {owner ? <><p><Rich text={tr("<a>{name}</a> sees this connection and can connect Google themselves.", { name: owner.name })} tags={{ a: (x) => <Link href={`/customers/${owner.id}`}>{x}</Link> }} /></p><p><Badge tone={customerState(owner).tone}>{tr.show(customerState(owner).label)}</Badge></p></>
+            : <><p>{tr("Invite the customer, then they connect Google themselves.")}</p><p><Link className="button quiet" href={`/customers/new?connection=${c.id}`}>{tr("Invite customer")}</Link></p></>}</section>
+        <section className="card"><h2><Icon name="drive" />{tr("Location")}</h2><dl className="facts">
+          <div><dt>{tr("Account")}</dt><dd>{tr.show(accountName(c))}</dd></div>
+          {!local && c.folder_id && <div><dt>{tr("Folder")}</dt><dd>Nextcloud {c.name}</dd></div>}
+          {quota && <div><dt>{tr("Used")}</dt><dd>{quota.limit ? tr("{used} of {total}", { used: { bytes: quota.used }, total: { bytes: quota.limit } }) : tr.bytes(quota.used)}</dd></div>}</dl></section>
       </div>
     </div>}
 
     {tab === "google" && !local && <div className="columns">
-      <section className="card"><h2><Icon name="drive" />Konto</h2>
-        {c.refresh_token ? <p>Die Dateien liegen im Ordner „Nextcloud {c.name}“ von {c.google_account}. Den Ordner dort nicht löschen.</p>
-          : <p>Melde dich mit dem Google-Konto des Kunden an. Die App sieht nur Dateien, die sie selbst anlegt.</p>}
-        {client ? <p><a className={`button ${ready ? "quiet" : "primary"}`} href={`/api/google/start?id=${c.id}`}>{ready ? "Google neu verbinden" : "Mit Google verbinden"}</a></p>
-          : <p className="note warn">Zuerst Client-ID und Client-Secret eintragen, danach mit Google verbinden.</p>}</section>
-      <section className={`card ${client ? "" : "glow"}`}><h2><Icon name="key" />Google-Zugang{client && <small>Hinterlegt</small>}</h2><p>Gilt nur für diese Verbindung. Der Kunde kann ihn auch selbst in seinem Bereich eintragen.</p>
-        <ActionForm action={saveClient} submit="Speichern" tone={client ? "quiet" : "primary"}><ClientFields id={c.id} clientId={c.client_id ?? ""} /></ActionForm>
-        <details open={!client}><summary>So entstehen Client-ID und Secret</summary><GoogleGuide /></details></section></div>}
+      <section className="card"><h2><Icon name="drive" />{tr("Account")}</h2>
+        {c.refresh_token ? <p>{tr("The files are in the folder “{folder}” of {account}. Do not delete the folder there.", { folder: `Nextcloud ${c.name}`, account: c.google_account ?? "" })}</p>
+          : <p>{tr("Sign in with the Google account of the customer. The app only sees files it creates itself.")}</p>}
+        {client ? <p><a className={`button ${ready ? "quiet" : "primary"}`} href={`/api/google/start?id=${c.id}`}>{ready ? tr("Reconnect Google") : tr("Connect Google")}</a></p>
+          : <p className="note warn">{tr("Enter client ID and client secret first, then connect Google.")}</p>}</section>
+      <section className={`card ${client ? "" : "glow"}`}><h2><Icon name="key" />{tr("Google access")}{client && <small>{tr("Saved")}</small>}</h2><p>{tr("Only for this connection. The customer can also enter it in their own area.")}</p>
+        <ActionForm action={saveClient} submit={tr("Save")} tone={client ? "quiet" : "primary"}><ClientFields id={c.id} clientId={c.client_id ?? ""} /></ActionForm>
+        <details open={!client}><summary>{tr("How to get client ID and secret")}</summary><GoogleGuide /></details></section></div>}
 
     {tab === "nextcloud" && <div className="columns">
       <div className="stack"><AdminTransfer c={c} t={t} admin={<AdminFields id={c.id} />} />
-      {(!moving || mounted.length > 0) && <section className="card"><h2><Icon name="cloud" />Einbindung</h2>
-        <dl className="facts">{c.folders.map((f) => <div key={f.path}><dt>{f.path === "/" ? "Alle Dateien" : f.path.slice(1)}</dt><dd>{f.mount_id ? <Badge tone="ok">Eingebunden</Badge> : <Badge tone="todo">Noch nicht</Badge>}</dd></div>)}</dl>
-        {open.length > 0 && !moving && (ready ? <><p>Die App richtet den externen Speicher für {c.nextcloud_user} in Nextcloud ein. Dafür braucht es einmal einen Administrator.</p>
+      {(!moving || mounted.length > 0) && <section className="card"><h2><Icon name="cloud" />{tr("Mount")}</h2>
+        <dl className="facts">{c.folders.map((f) => <div key={f.path}><dt>{f.path === "/" ? tr("All files") : f.path.slice(1)}</dt><dd>{f.mount_id ? <Badge tone="ok">{tr("Mounted")}</Badge> : <Badge tone="todo">{tr("Not yet")}</Badge>}</dd></div>)}</dl>
+        {open.length > 0 && !moving && (ready ? <><p>{tr("The app sets up the external storage for {user} in Nextcloud. This needs an administrator once.", { user: c.nextcloud_user })}</p>
           <TimeoutHint c={c} />
-          <ActionForm key="on" action={mountAction} submit={mounted.length ? "Übrige Ordner einbinden" : "Einbinden"} pending="Wird eingebunden …" confirmLabel="Trotzdem einbinden."><AdminFields id={c.id} /></ActionForm>
-          <details><summary>Von Hand einbinden</summary><p>Nötig, wenn der Administrator einen zweiten Faktor benutzt. In Nextcloud unter Verwaltung, Externer Speicher für jeden Ordner einen Eintrag vom Typ WebDAV anlegen, verfügbar nur für {c.nextcloud_user}.</p>
-            {open.map((f) => <dl key={f.path} className="copies"><Copy label="Ordnername" value={f.path} /><Copy label="URL" value={byHand(f).url} /></dl>)}
-            <dl className="copies"><Copy label="Benutzername" value={b.user} /><Copy label="Passwort" value={b.password} secret /></dl></details></>
-          : <p>Erst Google verbinden, dann lässt sich die Brücke in Nextcloud einbinden.</p>)}
-        {mounted.length > 0 && <><p>Neue Dateien in eingebundenen Ordnern gehen direkt an die Brücke.</p>
-          <details><summary>Einbindung entfernen</summary><p>Die Dateien bleiben bei Google, der Kunde sieht sie in Nextcloud aber nicht mehr.</p>
-            <ActionForm key="off" action={unmountAction} submit="Einbindung entfernen" tone="danger"><AdminFields id={c.id} /></ActionForm></details></>}</section>}</div>
-      <section className="card"><h2><Icon name="sliders" />Zeilen für config.php{config.checkedAt && <small>{config.set} von {config.total} gesetzt</small>}</h2><p>Diese Zeilen kommen in <code>config/config.php</code> und gelten für alle Benutzer dieser Nextcloud.</p>
-        <h3>Große Dateien erlauben</h3><p>Ohne diese Zeile bricht Nextcloud ab, wenn eine Datei nach 30 Sekunden nicht ganz geladen ist.</p>
+          <ActionForm key="on" action={mountAction} submit={mounted.length ? tr("Mount remaining folders") : tr("Mount now")} pending={tr("Mounting …")} confirmLabel={tr("Mount anyway.")}><AdminFields id={c.id} /></ActionForm>
+          <details><summary>{tr("Mount by hand")}</summary><p>{tr("Needed if the administrator uses two-factor authentication. In Nextcloud, go to Administration settings, External storage and add an entry of type WebDAV for each folder, available only for {user}.", { user: c.nextcloud_user })}</p>
+            {open.map((f) => <dl key={f.path} className="copies"><Copy label={tr("Folder name")} value={f.path} /><Copy label="URL" value={byHand(f).url} /></dl>)}
+            <dl className="copies"><Copy label={tr("User name")} value={b.user} /><Copy label={tr("Password")} value={b.password} secret /></dl></details></>
+          : <p>{tr("Connect Google first, then the bridge can be mounted in Nextcloud.")}</p>)}
+        {mounted.length > 0 && <><p>{tr("New files in mounted folders go straight to the bridge.")}</p>
+          <details><summary>{tr("Remove mount")}</summary><p>{tr("The files stay at Google, but the customer no longer sees them in Nextcloud.")}</p>
+            <ActionForm key="off" action={unmountAction} submit={tr("Remove mount")} tone="danger"><AdminFields id={c.id} /></ActionForm></details></>}</section>}</div>
+      <section className="card"><h2><Icon name="sliders" />{tr("Lines for config.php")}{config.checkedAt && <small>{tr("{count} of {total} set", { count: config.set, total: config.total })}</small>}</h2><p><Rich text={tr("These lines go into <code>config/config.php</code> and apply to all users of this Nextcloud.")} /></p>
+        <h3>{tr("Allow large files")}</h3><p>{tr("Without this line Nextcloud gives up when a file is not fully loaded after 30 seconds.")}</p>
         <Lines lines={config.files} />
-        <h3>Platz auf dem Webspace sparen</h3><p>Räumt Papierkorb und Versionen nach spätestens 7 Tagen auf und hält Vorschaubilder klein.</p>
+        <h3>{tr("Save space on the web hosting")}</h3><p>{tr("Cleans up trash and versions after 7 days at most and keeps previews small.")}</p>
         <Lines lines={config.space} />
-        <details><summary>{config.checkedAt ? "Erneut prüfen" : "Prüfen, was schon gesetzt ist"}</summary>
-          {config.checkedAt && <p>Zuletzt geprüft am {when(config.checkedAt)}.</p>}
-          <p>Die App lässt Nextcloud dafür kurz einen Systembericht beim Administrator anlegen und löscht ihn gleich wieder. Das kann eine Minute dauern.</p>
-          <ActionForm action={checkConfigAction} submit="Prüfen" pending="Wird geprüft …" tone="quiet"><AdminFields id={c.id} hint="Mit zweitem Faktor bitte ein App-Passwort benutzen." /></ActionForm></details></section></div>}
+        <details><summary>{config.checkedAt ? tr("Check again") : tr("Check what is already set")}</summary>
+          {config.checkedAt && <p>{tr("Last checked on {date}.", { date: tr.when(config.checkedAt) })}</p>}
+          <p>{tr("For this, the app has Nextcloud create a system report in the files of the administrator and deletes it right away. This can take a minute.")}</p>
+          <ActionForm action={checkConfigAction} submit={tr("Check")} pending={tr("Checking …")} tone="quiet"><AdminFields id={c.id} hint={say("With two-factor authentication, please use an app password.")} /></ActionForm></details></section></div>}
 
     {tab === "settings" && <div className="columns tall-right">
-      <section className="card"><h2><Icon name="sliders" />Verbindung</h2><ActionForm action={saveConnection} submit="Speichern">{id}
+      <section className="card"><h2><Icon name="sliders" />{tr("Connection")}</h2><ActionForm action={saveConnection} submit={tr("Save")}>{id}
         <label className="field">Name<input name="name" defaultValue={c.name} required /></label>
-        <label className="field">Zwischenspeicher in GB<input name="cache" type="number" min={1} max={500} defaultValue={c.cache_gb} required /><small>Platz auf dem Brückenserver. Er sollte größer sein als die größte Datei des Kunden.</small></label></ActionForm></section>
-      <section className="card"><h2><Icon name="folder" />Ordner in Nextcloud<small>{scopeName(c)}</small></h2>
-        {t?.state === "switching" ? <p>Gerade wird umgeschaltet. Sobald das fertig ist, lassen sich die Ordner ändern.</p>
-          : <><p>{t && moving ? "Eine laufende Übertragung beginnt nach dem Ändern mit der neuen Auswahl von vorn." : "Was in diesen Ordnern liegt, wird bei Google gespeichert. Du kannst die Auswahl jederzeit ändern."}</p>
+        <label className="field">{tr("Cache in GB")}<input name="cache" type="number" min={1} max={500} defaultValue={c.cache_gb} required /><small>{tr("Space on the bridge server. It should be larger than the largest file of the customer.")}</small></label></ActionForm></section>
+      <section className="card"><h2><Icon name="folder" />{tr("Folders in Nextcloud")}<small>{tr.show(scopeName(c))}</small></h2>
+        {t?.state === "switching" ? <p>{tr("The switch is in progress. The folders can be changed as soon as it is done.")}</p>
+          : <><p>{t && moving ? tr("A running transfer starts over with the new choice after a change.") : tr("What is in these folders is stored at Google. You can change the choice at any time.")}</p>
             <FolderPicker id={c.id} current={c.folders.map((f) => ({ path: f.path, mounted: Boolean(f.mount_id) }))}><AdminFields id={c.id} /></FolderPicker></>}</section>
-      <section className="card"><h2>Verbindung löschen</h2><p>Löscht nur die Verbindung. Die Dateien bei Google bleiben liegen.</p>
-        <ActionForm action={remove} submit="Verbindung löschen" tone="danger">{id}</ActionForm></section></div>}
+      <section className="card"><h2>{tr("Delete connection")}</h2><p>{tr("Only deletes the connection. The files at Google stay.")}</p>
+        <ActionForm action={remove} submit={tr("Delete connection")} tone="danger">{id}</ActionForm></section></div>}
   </Shell>);
 }

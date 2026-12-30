@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { googleClient, type Connection } from "../lib/connections.ts";
 import { decrypt } from "../lib/crypto.ts";
 import { dataDir } from "../lib/db.ts";
+import { say, type Message } from "../lib/i18n.ts";
 
 export type Env = Record<string, string | undefined>;
 export const RCLONE = process.env.RCLONE_BIN || "rclone";
@@ -39,10 +40,10 @@ export function remoteOf(c: Connection): { remote: string; env: Env } | null {
       refresh_token: decrypt(c.refresh_token!), expiry: "2000-01-01T00:00:00Z" }) } };
 }
 
-export function explain(line: string) {
-  if (/invalid_grant|token expired|couldn't fetch token/i.test(line)) return "Die Google-Freigabe ist abgelaufen. Bitte Google neu verbinden.";
-  if (/storageQuotaExceeded|quota.*exceeded.*storage/i.test(line)) return "Der Speicher bei Google ist voll. Neue Dateien warten auf der Brücke.";
-  if (/rateLimitExceeded/i.test(line)) return "Google bremst gerade. Die Uploads werden automatisch wiederholt.";
-  if (/no space left/i.test(line)) return "Der Zwischenspeicher der Brücke ist voll.";
-  return "";
+export function explain(line: string): Message | null {
+  if (/invalid_grant|token expired|couldn't fetch token/i.test(line)) return say("The Google consent has expired. Please connect Google again.");
+  if (/storageQuotaExceeded|quota.*exceeded.*storage/i.test(line)) return say("The storage at Google is full. New files are waiting on the bridge.");
+  if (/rateLimitExceeded/i.test(line)) return say("Google is slowing us down. The uploads are repeated automatically.");
+  if (/no space left/i.test(line)) return say("The cache of the bridge is full.");
+  return null;
 }

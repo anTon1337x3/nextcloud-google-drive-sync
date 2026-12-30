@@ -12,9 +12,10 @@ import { mustMove, needsWork, prepare } from "./prepare.ts";
 import { aliasListing, route } from "./route.ts";
 import { explain, RCLONE, remoteOf } from "./remote.ts";
 import { stopTransfers, syncTransfers } from "./transfer.ts";
+import { pack, say, sayOf, type Say } from "../lib/i18n.ts";
 
 type Bridge = { revision: number; child: ChildProcess; port: number; rc: number; rcPass: string; state: BridgeState;
-  message: string; errorAt: number; exited: Promise<void> };
+  message: Say; errorAt: number; exited: Promise<void> };
 const bridges = new Map<string, Bridge>();
 const retry = new Map<string, { at: number; wait: number }>();
 const preparing = new Set<string>(), prepareAfter = new Map<string, number>();
@@ -26,12 +27,12 @@ const freePort = () => new Promise<number>((done, fail) => {
   const s = tcp().once("error", fail).listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); });
 });
 
-function report(id: string, state: BridgeState, message = "", pending: number | null = null, cache: number | null = null) {
+function report(id: string, state: BridgeState, message: Say = "", pending: number | null = null, cache: number | null = null) {
   // Pending uploads are kept when unknown: a stopped bridge may still hold files that Google does not have yet
   db().prepare(`INSERT INTO bridge_status SELECT id, ?, ?, coalesce(?, 0), coalesce(?, 0), ? FROM connections WHERE id = ?
     ON CONFLICT(connection_id) DO UPDATE SET state = excluded.state, message = excluded.message,
     pending = coalesce(?, pending), cache_bytes = coalesce(?, cache_bytes), updated_at = excluded.updated_at`)
-    .run(state, message, pending, cache, Date.now(), id, pending, cache);
+    .run(state, pack(message), pending, cache, Date.now(), id, pending, cache);
 }
 
 async function start(c: Connection) {
@@ -39,7 +40,7 @@ async function start(c: Connection) {
   const rcPass = randomBytes(16).toString("hex"), cache = join(dataDir(), "cache", c.id);
   mkdirSync(cache, { recursive: true, mode: 0o700 });
   const target = remoteOf(c);
-  if (!target) return report(c.id, "error", "Der Google-Client fehlt.");
+  if (!target) return report(c.id, "error", say("The Google client is missing."));
   const env: Record<string, string | undefined> = { ...target.env, RCLONE_USER: "nextcloud", RCLONE_PASS: decrypt(c.bridge_password), RCLONE_RC_USER: "bridge", RCLONE_RC_PASS: rcPass };
   const child = spawn(RCLONE, ["serve", "webdav", target.remote, "--config", "",
     "--addr", `127.0.0.1:${port}`, "--baseurl", `/dav/${c.id}`, "--rc", "--rc-addr", `127.0.0.1:${rc}`,
@@ -58,7 +59,7 @@ async function start(c: Connection) {
       if (known) { b.message = known; b.errorAt = Date.now(); }
     }
   });
-  const ended = (why: string) => {
+  const ended = (why: Say) => {
     gone();
     if (bridges.get(c.id) !== b) return;
     bridges.delete(c.id);
@@ -67,8 +68,8 @@ async function start(c: Connection) {
     retry.set(c.id, { at: Date.now() + wait, wait });
     report(c.id, "error", b.message || why);
   };
-  child.once("error", () => ended("rclone ließ sich nicht starten. Ist es installiert?"));
-  child.once("exit", (code) => ended(`rclone wurde beendet (Code ${code}) und startet neu.`));
+  child.once("error", () => ended(say("rclone could not be started. Is it installed?")));
+  child.once("exit", (code) => ended(say("rclone has ended (code {code}) and is restarting.", { code: String(code) })));
 }
 
 async function stop(id: string) {
@@ -113,7 +114,7 @@ async function poll(id: string, b: Bridge) {
     // Only for display, so a failure here must not mark the bridge as broken
     setActivity(id, await activity(id, b, d.uploadsInProgress + d.uploadsQueued).catch(() => null));
   } catch {
-    report(id, b.state === "running" ? "error" : "starting", b.state === "running" ? "rclone antwortet nicht." : "");
+    report(id, b.state === "running" ? "error" : "starting", b.state === "running" ? say("rclone is not responding.") : "");
   }
 }
 
@@ -134,7 +135,7 @@ function arrange(c: Connection) {
     if (mustMove(c)) await stop(c.id);
     await prepare(c);
     await refresh(c.id);
-  })().catch((e) => { prepareAfter.set(c.id, Date.now() + 30_000); console.log(`[${c.name}] prepare: ${e instanceof Error ? e.message : e}`); if (!bridges.has(c.id)) report(c.id, "error", e instanceof Error ? e.message : ""); })
+  })().catch((e) => { prepareAfter.set(c.id, Date.now() + 30_000); console.log(`[${c.name}] prepare: ${e instanceof Error ? e.message : e}`); if (!bridges.has(c.id)) report(c.id, "error", sayOf(e)); })
     .finally(() => { preparing.delete(c.id); });
 }
 

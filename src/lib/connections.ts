@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { decrypt, encrypt } from "./crypto.ts";
 import { db, getSetting } from "./db.ts";
+import { say, type Say } from "./i18n.ts";
 
 export type Connection = {
   id: string; name: string; nextcloud_url: string; nextcloud_user: string;
@@ -38,7 +39,7 @@ export const pendingFolders = (c: Connection) => c.folders.filter((f) => !f.moun
 export const mountedFolders = (c: Connection) => c.folders.filter((f) => f.mount_id);
 export const fullyMounted = (c: Connection) => c.folders.length > 0 && !pendingFolders(c).length;
 /** Folder name for people. */
-export const folderName = (path: string) => path === "/" ? "alle Dateien" : path.slice(1);
+export const folderName = (path: string): Say => path === "/" ? say("all files") : path.slice(1);
 
 export const setMount = (id: string, path: string, mountId: number | null) =>
   db().prepare("UPDATE folders SET mount_id = ? WHERE connection_id = ? AND path = ?").run(mountId, id, path);
