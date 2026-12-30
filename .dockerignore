@@ -1,0 +1,14 @@
+# Local secrets, customer data and test material must never end up in an image
+.env
+.env.*
+data
+poc
+.git
+.github
+.claude
+.next
+node_modules
+*.tsbuildinfo
+*.md
+Dockerfile
+.DS_Store
