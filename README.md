@@ -1,15 +1,31 @@
-# Nextcloud Google Drive Sync
+<p align="center"><img src="docs/logo.svg" width="96" alt="Logo"></p>
+
+<h1 align="center">Nextcloud Google Drive Sync</h1>
 
 Lets a Nextcloud on shared hosting keep its files in Google Drive. The customer keeps using Nextcloud as before.
 
+![Connection page with files on their way from Nextcloud to Google Drive](docs/connection.png)
+
 ```
-Nextcloud (shared hosting) --WebDAV--> Nextcloud Google Drive Sync (own server, rclone) --> Google Drive
+Nextcloud (shared hosting) --WebDAV--> Bridge (own server, rclone) --> Google Drive
 ```
 
 Two processes share one SQLite database in `DATA_DIR`:
 
 - **Web interface** (Next.js, port 3100): connections, Google consent, mounting in Nextcloud.
 - **Bridge** (`src/bridge/main.ts`, port 8090): runs one `rclone serve webdav` per connection and routes `/dav/<id>/` to it. Single folders have the address `/dav/folder/<id>/<name>/`. It keeps running while the web interface is redeployed.
+
+## Screenshots
+
+The interface is in German. All names and files shown are made up.
+
+**Overview of all connections**
+
+![List of three connections with their Google storage and status](docs/overview.png)
+
+**What a customer sees**
+
+![Customer page with the path of the files and the used Google storage](docs/portal.png)
 
 ## Run locally
 
